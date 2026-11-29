@@ -358,7 +358,7 @@ def predictions_to_final_img(stitched_volume, out_file_name, direc):
     Args:
         direc (str): Directory where the final images will be saved to.
     """
-    array = np.where(stitched_volume.numpy() >= 0.5, np.uint8(1), np.uint8(0))
+    array = np.where(stitched_volume.numpy() >= 128, np.uint8(1), np.uint8(0))
     tifffile.imwrite(f'{direc}/{out_file_name}',
                      data=array, bigtiff=tiff_size_estimate(array))
 

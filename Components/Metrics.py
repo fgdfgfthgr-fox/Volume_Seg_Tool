@@ -87,20 +87,20 @@ class BinaryMetrics(nn.Module):
         return tp.detach(), fn.detach(), tn.detach(), fp.detach(), ecs
 
     @staticmethod
-    def expected_calibration_error(pred, target, n_bins=10):
+    def expected_calibration_error(probs, target, n_bins=10):
 
-        bins = torch.clamp((pred * n_bins).long(), 0, n_bins - 1)
-        conf_w = pred
-        acc_w = (pred >= 0.5).float() == target  # or your hard-pred rule
+        conf = torch.maximum(probs, 1.0 - probs)  # confidence in predicted class
+        pred = probs >= 0.5
+        acc = pred == target  # correctness indicator
+
+        bins = torch.clamp((conf * n_bins).long(), 0, n_bins - 1)
 
         count = torch.bincount(bins, minlength=n_bins).float()
-        conf_sum = torch.bincount(bins, weights=conf_w, minlength=n_bins)
-        acc_sum = torch.bincount(bins, weights=acc_w, minlength=n_bins)
+        conf_sum = torch.bincount(bins, weights=conf, minlength=n_bins)
+        acc_sum = torch.bincount(bins, weights=acc, minlength=n_bins)
 
         prop = count / count.sum()
-        ece = (torch.abs(conf_sum - acc_sum) / count.clamp(min=1) * prop).sum()
-
-        return ece
+        return (torch.abs(conf_sum - acc_sum) / count.clamp(min=1) * prop).sum()
 
 
     def forward(self, predict: torch.Tensor, target: torch.Tensor, sparse_label=False):

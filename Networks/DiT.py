@@ -56,11 +56,12 @@ class SwinTransformer(nn.Module):
     def __init__(self, patch_size=(2,4,4), window_size=4, depth=8, instance=True):
         super().__init__()
 
+        self.nhead = 2
         self.patch_size = patch_size
         self.window_size = window_size
         self.instance = instance
         self.patch_dim = self.patch_size[0]*self.patch_size[1]*self.patch_size[2]
-        self.model_dim = 16 * ((self.patch_dim * 3) // 16)
+        self.model_dim = (8*self.nhead) * ((self.patch_dim * 2) // (8*self.nhead))
         self.up = nn.Linear(self.patch_dim, self.model_dim)
         #self.patchify = nn.Conv3d(1, self.model_dim, self.patch_size, self.patch_size)
         self.dit = SwinBlock(self.model_dim, 2, depth, 2, self.window_size)
