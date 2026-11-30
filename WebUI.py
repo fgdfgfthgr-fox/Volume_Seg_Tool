@@ -644,7 +644,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
         <label>Unsupervised Train Dataset Path:
           <input type="text" id="unsupervised_train_dataset_path" value="Datasets/unsupervised_train">
         </label>
-        <button class="btn btn-default btn-icon" onclick="pickFolder('unsupervised_train_dataset_path')">📄</button>
+        <button class="btn btn-default btn-icon" onclick="open_folder('unsupervised_train_dataset_path')">📄</button>
       </div>
       <div class="row">
         <label>Number of image files in the unsupervised training set: <input type="number" id="num_u_files" value="1" readonly></label>
@@ -662,7 +662,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     </div>
     <div class="row">
       <label>Validation Dataset Path: <input type="text" id="val_dataset_path" value="Datasets/val"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('val_dataset_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('val_dataset_path')">📄</button>
     </div>
     <div class="row">
       <label>Number of patches in validation set, automatically computed: <input type="number" id="val_num_patch" readonly></label>
@@ -685,7 +685,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     </div>
     <div class="row">
       <label>Train Dataset Path: <input type="text" id="train_dataset_path" value="Datasets/train"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('train_dataset_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('train_dataset_path')">📄</button>
     </div>
     <div class="row">
       <label title="Number of training patch to feed into the network at once.">Batch Size: <input type="number" id="batch_size" value="1" readonly></label>
@@ -726,7 +726,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     <input type="checkbox" id="enable_tensorboard" checked class="hidden">
     <div class="row">
       <label>Path to the folder which the training log will be save to: <input type="text" id="tensorboard_path" value="lightning_logs"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('tensorboard_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('tensorboard_path')">📄</button>
     </div>
     <div class="row">
       <label>Dataset Mode:
@@ -759,7 +759,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     </div>
     <div class="row">
       <label>Test Dataset Path: <input type="text" id="test_dataset_path" value="Datasets/test"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('test_dataset_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('test_dataset_path')">📄</button>
     </div>
     <div class="row">
       <label>Dataset Mode:
@@ -781,7 +781,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     </div>
     <div class="row">
       <label>Predict Dataset Path: <input type="text" id="predict_dataset_path" value="Datasets/predict"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('predict_dataset_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('predict_dataset_path')">📄</button>
     </div>
     <div class="row">
       <label>Expansion in Height and Width for each Patch (px): <input type="number" id="predict_hw_overlap" value="8" readonly></label>
@@ -791,7 +791,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     </div>
     <div class="row">
       <label>Result Folder Path: <input type="text" id="result_folder_path" value="Datasets/result"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('result_folder_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('result_folder_path')">📄</button>
     </div>
     <div class="row">
       <label title="Use a slower and more memory intensive watershed method for separate touching objects, instead of simple connected component labelling. Will yield result with much less under-segment objects."><input type="checkbox" id="instance_seg_mode"> Use distance transform watershed for instance segmentation</label>
@@ -840,7 +840,7 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     <div class="row">
       <label>File Name for Model Saved, do not include extension: <input type="text" id="save_model_name" value="example_name"></label>
       <label title="For path with space in it, put '' on both sides">Path to Save the Model Weight: <input type="text" id="save_model_path" value="trained_model"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('save_model_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('save_model_path')">📄</button>
     </div>
   </section>
 
@@ -862,12 +862,12 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
     <h3>Output TensorBoard log to Excel</h3>
     <div class="row">
       <label>Path to the folder which the tensorboard log are saved to: <input type="text" id="tensorboard_path_e" value="lightning_logs"></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('tensorboard_path_e')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('tensorboard_path_e')">📄</button>
     </div>
     <div class="row">
       <label>File name for the output Excel file, including extension: <input type="text" id="save_log_name" value="output.xlsx"></label>
       <label>Path to Save the Excel file: <input type="text" id="save_log_path" value=""></label>
-      <button class="btn btn-default btn-icon" onclick="pickFolder('save_log_path')">📄</button>
+      <button class="btn btn-default btn-icon" onclick="open_folder('save_log_path')">📄</button>
     </div>
     <div class="row">
       <button class="btn btn-primary" onclick="tensorboardToExcel()">Output TensorBoard log to Excel</button>
@@ -907,6 +907,17 @@ details.accordion[open] > summary { border-bottom: 1px solid #d0d0d0; }
 </div>
 
 <script>
+// ---------- file / folder pickers ----------
+async function open_folder(id) {
+  const folder = await pywebview.api.open_folder();
+  if (folder) $(id).value = folder;
+}
+
+async function pickFile(id) {
+  const file = await pywebview.api.open_file();
+  if (file) $(id).value = file;
+}
+
 // ---------- utilities ----------
 function $(id) { return document.getElementById(id); }
 function numVal(id) { const v = parseFloat($(id).value); return isNaN(v) ? 0 : v; }

@@ -402,8 +402,8 @@ if __name__ == "__main__":
                     num_workers=15, pin_memory=False, persistent_workers=True)
                 # meta_info = predict_dataset.__getmetainfo__()
                 #predict_loader = torch.utils.data.DataLoader(dataset=predict_dataset, batch_size=1, num_workers=0)
-                #val_dataset = Components.Datasets.ValDataset("Datasets/val", size[0], size[1], True, 1)
-                #val_loader = torch.utils.data.DataLoader(dataset=val_dataset, batch_size=1)
+                val_dataset = Components.Datasets.ValDataset("Datasets/val", size[0], size[1], True, 1)
+                val_loader = torch.utils.data.DataLoader(dataset=val_dataset, batch_size=1)
 
                 callbacks = []
                 model_checkpoint_last = pl.callbacks.ModelCheckpoint(dirpath="trained_model",
@@ -428,7 +428,7 @@ if __name__ == "__main__":
                 #    print(stat)
                 #start_time = time.time()
                 trainer.fit(model,
-                            #val_dataloaders=val_loader,
+                            val_dataloaders=val_loader,
                             train_dataloaders=train_loader)
                 torch.cuda.empty_cache()
                 #trainer.predict(model, predict_loader)

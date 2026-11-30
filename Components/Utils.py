@@ -649,8 +649,8 @@ def compute_eligibility_masks(fg_proportions, log_size):
     log_size = np.array(log_size)
     bg = 1.0 - fg
 
-    eligible_positive = fg >= 0.0001
-    eligible_negative = bg >= 0.0001
+    eligible_positive = fg >= 0.001
+    eligible_negative = bg >= 0.001
     mixed_mask = eligible_positive & eligible_negative
 
 
