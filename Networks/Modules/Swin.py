@@ -112,6 +112,9 @@ class WindowAttention(nn.Module):
         assert self.qk_dim % num_heads == 0, "qk_dim must be divisible by num_heads"
         self.head_dim_qk = self.qk_dim // num_heads
 
+        # Absolute position bias for each window
+        # self.abs = nn.Parameter(torch.zeros(1, 1, window_size[0]*window_size[1]*window_size[2], self.qk_dim * 2 + dim))
+
         # Relative position bias table: shape (2*wd-1)*(2*wh-1)*(2*ww-1), nH
         self.relative_position_bias_table = nn.Parameter(
             torch.zeros((2 * window_size[0] - 1) * (2 * window_size[1] - 1) * (2 * window_size[2] - 1), num_heads)
@@ -143,10 +146,11 @@ class WindowAttention(nn.Module):
         nn.init.trunc_normal_(self.relative_position_bias_table, std=.02)
 
     def forward(self, x, mask=None):
-        B, Np, N, C = x.shape # [B, num_windows, wd*wh*ww, C]
+        B, Np, N, C = x.shape # [B, num_windows, wd*wh*ww (N), C]
 
         # Compute Q, K, V
         qkv = self.qkv(x)
+        #qkv = qkv + self.abs
         q, k, v = torch.split(qkv, [self.qk_dim, self.qk_dim, self.dim], dim=-1)
         q = q.reshape(B, Np, N, self.num_heads, self.head_dim_qk).permute(0, 1, 3, 2, 4)
         k = k.reshape(B, Np, N, self.num_heads, self.head_dim_qk).permute(0, 1, 3, 2, 4)
@@ -157,7 +161,7 @@ class WindowAttention(nn.Module):
         k = self.k_norm(k).to(x.dtype)
 
         # Relative position bias: (num_heads, N, N)
-        rel_bias = self.relative_position_bias_table[self.relative_position_index.view(-1)]
+        rel_bias = self.relative_position_bias_table[self.relative_position_index.view(-1)] # (N*N, num_heads)
         rel_bias = rel_bias.view(N, N, self.num_heads).permute(2, 0, 1).unsqueeze(0).to(x.dtype)  # (num_heads, N, N)
 
         if mask is None:
@@ -333,3 +337,10 @@ class SwinBlock(nn.Module):
             x = layer_n(x, None) if not self.training else checkpoint(layer_n, x, None, use_reentrant=False)
             x = layer_s(x, attn_mask) if not self.training else checkpoint(layer_s, x, attn_mask, use_reentrant=False)
         return x
+
+
+if __name__ == '__main__':
+    wa = WindowAttention(512, (4,4,4), 2)
+    x = torch.randn(1, 8, 64, 512) # [B, num_windows, wd*wh*ww, C]
+    y = wa(x)
+    print(y.shape)

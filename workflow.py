@@ -91,7 +91,7 @@ def generalised_train(TD, UTD, VD, TeD, instance_mode, desired_num_workers, pers
                          'Validation' in args.workflow_box, args.mid_visualization, instance_mode,
                          sparse_train, 'Sparsely Labelled' in args.val_dataset_mode,
                          'Sparsely Labelled' in args.test_dataset_mode, args.enable_tensorboard)
-    # model = torch.compile(model)
+    model = torch.compile(model)
     if 'Training' in args.workflow_box:
         logger = create_logger(args)
     else:

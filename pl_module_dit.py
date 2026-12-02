@@ -69,7 +69,8 @@ class PLModule(pl.LightningModule):
                  use_sparse_label_train, use_sparse_label_val, use_sparse_label_test, logging):
         super().__init__()
         self.save_hyperparameters()
-        self.network = DiT.SwinTransformer(*arch_args)
+        network = DiT.SwinTransformer(*arch_args)
+        self.network = torch.compile(network)
         self.enable_val = enable_val
         self.enable_mid_visual = enable_mid_visual
         self.instance_mode = instance_mode
@@ -178,6 +179,7 @@ class PLModule(pl.LightningModule):
             entropy_loss = entropy * pixel_ramp_weight
             return entropy_loss, *(torch.nan,) * 6, entropy
 
+    @torch.compiler.disable(recursive=False)
     def _step(self, batch, sparse):
         if self.instance_mode:
             img, lab, contour = batch
@@ -194,6 +196,7 @@ class PLModule(pl.LightningModule):
             self.visualise_semantic(img, lab, output)
             return loss, i, u, tp, fn, tn, fp, ecs, torch.nan
 
+    @torch.compiler.disable(recursive=False)
     def training_step(self, batch, batch_idx):
         if self.instance_mode:
             if len(batch) >= 3:
@@ -215,6 +218,7 @@ class PLModule(pl.LightningModule):
             self.train_metrics.append(result_tuple)
         return {'loss': result_tuple[0]}
 
+    @torch.compiler.disable(recursive=False)
     def validation_step(self, batch, batch_idx):
         if self.instance_mode:
             result_tuple = self._step(batch, False)
@@ -368,9 +372,10 @@ class PLModule(pl.LightningModule):
             self.log_metrics("Test", self.test_metrics)
             self.test_metrics.clear()
 
-    '''def on_before_optimizer_step(self, optimizer):
-        norms = grad_norm(self.network, norm_type=2)
-        self.log_dict(norms, logger=True)'''
+    #def on_before_optimizer_step(self, optimizer):
+    #    norms = grad_norm(self.network, norm_type=2)
+    #    total_norm = norms['grad_2.0_norm_total']
+    #    self.logger.experiment.add_scalar('Total Norm', total_norm, self.global_step)
 
 if __name__ == "__main__":
     #tracemalloc.start()
@@ -380,55 +385,55 @@ if __name__ == "__main__":
     #torch.cuda.tunable.enable()
     #torch.cuda.tunable.set_filename('TunableOp_results')
     torch.set_float32_matmul_precision('medium')
-    sizes = [(176, 176)]
-    precisions = ['16-mixed']
+    parameters = [[[5,5,5], 11, (200,200), "5_11_200"], [[6,6,6], 9, (192,192), "6_9_192"]]
     batch_sizes = [2]
-    for size in sizes:
-        for precision in precisions:
-            for batch_size in batch_sizes:
-                #predict_dataset = Components.Datasets.PredictDataset("Datasets/predict", 96, 32, 24, 4)
-                train_dataset = Components.Datasets_Chunked.TrainDatasetChunked("Datasets/train",
-                                                            "Augmentation Parameters Anisotropic.csv",
-                                                                 size[0], size[1], False, 1, 'default')
-                unsupervised_train_dataset = Components.Datasets_Chunked.UnsupervisedDatasetChunked("Datasets/unsupervised_train",
-                                                                                "Augmentation Parameters Anisotropic.csv",
-                                                                                     size[0], size[1])
-                collected = Utils.CollectedDataset(train_dataset, unsupervised_train_dataset)
-                sampler = Utils.CollectedSampler(train_dataset, batch_size, unsupervised_train_dataset)
-                collate_fn = Utils.custom_collate
-                train_loader = torch.utils.data.DataLoader(
-                    dataset=collected, batch_size=batch_size,
-                    collate_fn=collate_fn, sampler=sampler,
-                    num_workers=15, pin_memory=False, persistent_workers=True)
-                # meta_info = predict_dataset.__getmetainfo__()
-                #predict_loader = torch.utils.data.DataLoader(dataset=predict_dataset, batch_size=1, num_workers=0)
-                val_dataset = Components.Datasets.ValDataset("Datasets/val", size[0], size[1], True, 1)
-                val_loader = torch.utils.data.DataLoader(dataset=val_dataset, batch_size=1)
+    for window_size, n_layers, patch_size, name in parameters:
+        for batch_size in batch_sizes:
+            #predict_dataset = Components.Datasets.PredictDataset("Datasets/predict", 96, 32, 24, 4)
+            train_dataset = Components.Datasets.TrainDataset("Datasets/train",
+                                                        "Augmentation Parameters Low Cost.csv",
+                                                             patch_size[0], patch_size[1], False, 1, 'default')
+            #unsupervised_train_dataset = Components.Datasets_Chunked.UnsupervisedDatasetChunked("Datasets/unsupervised_train",
+            #                                                                "Augmentation Parameters Anisotropic.csv",
+            #                                                                     size[0], size[1])
+            unsupervised_train_dataset = None
+            collected = Utils.CollectedDataset(train_dataset, unsupervised_train_dataset)
+            sampler = Utils.CollectedSampler(train_dataset, batch_size, unsupervised_train_dataset)
+            collate_fn = Utils.custom_collate
+            train_loader = torch.utils.data.DataLoader(
+                dataset=collected, batch_size=batch_size,
+                collate_fn=collate_fn, sampler=sampler,
+                num_workers=15, pin_memory=False, persistent_workers=True)
+            # meta_info = predict_dataset.__getmetainfo__()
+            #predict_loader = torch.utils.data.DataLoader(dataset=predict_dataset, batch_size=1, num_workers=0)
+            val_dataset = Components.Datasets.ValDataset("Datasets/val", patch_size[0], patch_size[1], False, 1)
+            val_loader = torch.utils.data.DataLoader(dataset=val_dataset, batch_size=2, shuffle=True, drop_last=True)
 
-                callbacks = []
-                model_checkpoint_last = pl.callbacks.ModelCheckpoint(dirpath="trained_model",
-                                                                     filename="example_name",
-                                                                     save_weights_only=True, enable_version_counter=False)
-                #swa_callback = StochasticWeightAveraging([1e-3, 1e-5, 1e-3, 1e-5], 0.8, int(0.2 * 10 - 1))
-                callbacks.append(LearningRateMonitor(logging_interval='epoch'))
-                #callbacks.append(model_checkpoint_last)
-                #callbacks.append(swa_callback)
-                arch_args = ((4,4,4), 4, 16, False)
-                model = PLModule(arch_args,
-                                True, True, False,
-                                False, False, False, True)
-                trainer = pl.Trainer(max_epochs=2, log_every_n_steps=1, logger=TensorBoardLogger(f'lightning_logs', name=f'run_foreachfalse'),
-                                     accelerator="gpu", enable_checkpointing=False,# gradient_clip_val=0.2,
-                                     precision=precision, enable_progress_bar=True, num_sanity_val_steps=0, callbacks=callbacks)
-                                                                                                                  #FineTuneLearningRateFinder(min_lr=0.00001, max_lr=0.1, attr_name='initial_lr')])
-                # print(subprocess.run("tensorboard --logdir='lightning_logs'", shell=True))
-                #snap2 = tracemalloc.take_snapshot()
-                #top_stats = snap2.compare_to(snap1, 'lineno')
-                #for stat in top_stats[:20]:
-                #    print(stat)
-                #start_time = time.time()
-                trainer.fit(model,
-                            val_dataloaders=val_loader,
-                            train_dataloaders=train_loader)
-                torch.cuda.empty_cache()
-                #trainer.predict(model, predict_loader)
+            callbacks = []
+            model_checkpoint_last = pl.callbacks.ModelCheckpoint(dirpath="trained_model",
+                                                                 filename="example_name",
+                                                                 save_weights_only=True, enable_version_counter=False)
+            #swa_callback = StochasticWeightAveraging([1e-3, 1e-5, 1e-3, 1e-5], 0.8, int(0.2 * 10 - 1))
+            callbacks.append(LearningRateMonitor(logging_interval='epoch'))
+            #callbacks.append(model_checkpoint_last)
+            #callbacks.append(swa_callback)
+            arch_args = (window_size, 4, n_layers, False)
+            model = PLModule(arch_args,
+                            True, True, False,
+                            False, False, False, True)
+            trainer = pl.Trainer(max_epochs=150, log_every_n_steps=1, logger=TensorBoardLogger(f'lightning_logs', name=f'{name}'),
+                                 accelerator="gpu", enable_checkpointing=False, gradient_clip_val=20,
+                                 precision='bf16-mixed', enable_progress_bar=True, num_sanity_val_steps=0, callbacks=callbacks)
+                                                                                                              #FineTuneLearningRateFinder(min_lr=0.00001, max_lr=0.1, attr_name='initial_lr')])
+            # print(subprocess.run("tensorboard --logdir='lightning_logs'", shell=True))
+            #snap2 = tracemalloc.take_snapshot()
+            #top_stats = snap2.compare_to(snap1, 'lineno')
+            #for stat in top_stats[:20]:
+            #    print(stat)
+            #start_time = time.time()
+            trainer.fit(model,
+                        val_dataloaders=val_loader,
+                        train_dataloaders=train_loader)
+            torch.cuda.empty_cache()
+            #trainer.predict(model, predict_loader)
+            torch._dynamo.reset()

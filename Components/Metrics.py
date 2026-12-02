@@ -9,101 +9,38 @@ from numba import njit, prange
 
 
 class BinaryMetrics(nn.Module):
-    def __init__(self, loss_mode: str, smooth=1024.0, gamma=2.0):
-        """
-        Initializes the BinaryMetrics module. Which can be set for using dice loss (for semantic map)
-        or focal loss (for contour map).
+    """Binary segmentation loss + hard metrics.
 
-        Args:
-            loss_mode (str): A string indicating whether to use focal loss ("focal")
-                             or dice loss ("dice") or dice+bce ("dice+bce") or bce loss without dice calculation ("bce_no_dice")
-            smooth (float): A smoothing factor for numerical stability (default is 1024, very large, explained in the code)
-            gamma (float): Controls the degree of penalisation for FN/FP in DicePlusPlus.
-                           Higher values favour low confidence predictions (default 2.0).
-        """
-        super(BinaryMetrics, self).__init__()
+    Loss modes:
+        "dice"          soft Dice++ loss
+        "focal"         focal BCE loss
+        "dice+bce"      soft Dice++ + BCE
+        "bce_no_dice"   BCE only (scaled 0.2x, used for unsupervised refinement).
+                        All metric outputs are NaN.
+
+    The returned ``intersection`` and ``union`` are hard (thresholded)
+    quantities, intended for logging only.
+    """
+
+    _VALID_MODES = ("focal", "dice", "dice+bce", "bce_no_dice")
+
+    def __init__(self, loss_mode: str, smooth: float = 1024.0, gamma: float = 2.0):
+        # gamma controls the degree of penalisation for FN/FP in DicePlusPlus. Higher values favour low confidence predictions (default 2.0).
+        super().__init__()
+        if loss_mode not in self._VALID_MODES:
+            raise ValueError(
+                f"loss_mode must be one of {self._VALID_MODES}, got {loss_mode!r}"
+            )
         self.loss_mode = loss_mode
         self.smooth = smooth
         self.gamma = gamma
 
-    @staticmethod
-    def sparse_preprocessing(inputs: torch.Tensor, targets: torch.Tensor):
-        # In sparse label cases:
-        # Input: 1 = Foreground, 0 = Background. Can be any number in between.
-        # Target: 0 = Unlabelled, 1 = Foreground, 2 = Background
-        inputs = inputs.reshape(-1)
-        targets = targets.reshape(-1)
-
-        valid = targets != 0
-        inputs = inputs[valid]
-        targets = targets[valid]  # now only 1 or 2
-
-        # In-place remap: 1 -> 1, 2 -> 0
-        targets.sub_(1)  # fg 0, bg 1
-        targets.mul_(-1).add_(1)  # fg 1, bg 0
-
-        return inputs, targets
-
-    def calculate_iou_loss(self, probs, targets, hard_pred):
-        # All inputs are flat 1-D tensors
-        # Soft intersection/union for differentiable Dice loss
-        intersection_s = 2 * torch.dot(targets, probs) + self.smooth
-        union_s = targets.sum() + probs.sum() + self.smooth
-        loss = 1 - (intersection_s / union_s)
-
-        # Hard intersection/union for logging
-        intersection = 2 * targets[hard_pred].sum()
-        union = hard_pred.sum() + targets.sum()
-
-        return intersection, union, loss
-
-    def calculate_diceplusplus_loss(self, probs, targets, hard_pred):
-        # Soft TP, FN, FP (DicePlusPlus formulation)
-        tp = torch.dot(targets, probs)  # equivalent to sum(targets * probs)
-        fn = ((targets * (1 - probs)) ** self.gamma).sum()
-        fp = (((1 - targets) * probs) ** self.gamma).sum()
-
-        dice = (2 * tp + self.smooth) / (2 * tp + fn + fp + self.smooth)
-        loss = 1 - dice
-
-        # # Hard intersection/union for logging
-        tp_hard = targets[hard_pred].sum()
-        intersection = 2 * tp_hard
-        union = hard_pred.sum() + targets.sum()
-
-        return intersection, union, loss
-
-
-    def calculate_other_metrices(self, probs, targets, hard_pred):
-        ecs = self.expected_calibration_error(probs, targets)
-
-        # Compute TP/FN/FP/TN from aggregate sums to avoid
-        # multiple full-size product tensors.
-        tp = targets[hard_pred].sum()
-        fn = targets.sum() - tp
-        fp = hard_pred.sum() - tp
-        tn = targets.numel() - targets.sum() - hard_pred.sum() + tp
-
-        return tp.detach(), fn.detach(), tn.detach(), fp.detach(), ecs
-
-    @staticmethod
-    def expected_calibration_error(probs, target, n_bins=10):
-
-        conf = torch.maximum(probs, 1.0 - probs)  # confidence in predicted class
-        pred = probs >= 0.5
-        acc = pred == target  # correctness indicator
-
-        bins = torch.clamp((conf * n_bins).long(), 0, n_bins - 1)
-
-        count = torch.bincount(bins, minlength=n_bins).float()
-        conf_sum = torch.bincount(bins, weights=conf, minlength=n_bins)
-        acc_sum = torch.bincount(bins, weights=acc, minlength=n_bins)
-
-        prop = count / count.sum()
-        return (torch.abs(conf_sum - acc_sum) / count.clamp(min=1) * prop).sum()
-
-
-    def forward(self, predict: torch.Tensor, target: torch.Tensor, sparse_label=False):
+    def forward(
+        self,
+        predict: torch.Tensor,
+        target: torch.Tensor,
+        sparse_label: bool = False,
+    ):
         """
         Calculate binary classification metrics and loss based on the provided inputs and targets.
 
@@ -124,48 +61,98 @@ class BinaryMetrics(nn.Module):
             true_negatives (torch.Tensor)
             false_positives (torch.Tensor)
         """
-        # In Non-sparse label cases:
-        # Input: 1 = Foreground, 0 = Background. Can be any number in between.
-        # Target: 1 = Foreground, 0 = Background. Can be any number in between.
         if sparse_label:
-            predict, target = self.sparse_preprocessing(predict, target)
+            predict, target = self._sparse_to_dense(predict, target)
         else:
             predict = predict.reshape(-1)
             target = target.reshape(-1)
-        # Placeholder for modes where metrics are not computed
-        nan = torch.tensor(float("nan"), device=predict.device, dtype=predict.dtype)
-        if self.loss_mode == "bce_no_dice":
-            # Scale down to 20% since it's used for unsupervised learning and is often much higher than supervised
-            bce_loss = F.binary_cross_entropy_with_logits(predict, target, reduction='mean') * 0.2
-            return bce_loss, nan, nan, nan, nan, nan, nan, nan
 
-        if self.loss_mode == "focal":
-            bce = F.binary_cross_entropy_with_logits(predict, target, reduction="none")
-            focal_weight = (1 - torch.exp(-bce)) ** 1.333
-            loss = (focal_weight * bce).mean()
-            probs = torch.sigmoid(predict)
-            hard_pred = probs >= 0.5
-            with torch.no_grad():
-                intersection, union, _ = self.calculate_diceplusplus_loss(probs, target, hard_pred)
-                tp, fn, tn, fp, ecs = self.calculate_other_metrices(probs, target, hard_pred)
-        elif self.loss_mode == "dice":
-            probs = torch.sigmoid(predict)
-            hard_pred = probs >= 0.5
-            intersection, union, loss = self.calculate_diceplusplus_loss(probs, target, hard_pred)
-            with torch.no_grad():
-                tp, fn, tn, fp, ecs = self.calculate_other_metrices(probs, target, hard_pred)
-        elif self.loss_mode == "dice+bce":
-            bce_loss = F.binary_cross_entropy_with_logits(predict, target, reduction="mean")
-            probs = torch.sigmoid(predict)
-            hard_pred = probs >= 0.5
-            intersection, union, dice_loss = self.calculate_diceplusplus_loss(probs, target, hard_pred)
-            loss = 1.0 * dice_loss + 1.0 * bce_loss
-            with torch.no_grad():
-                tp, fn, tn, fp, ecs = self.calculate_other_metrices(probs, target, hard_pred)
-        else:
-            raise ValueError("Invalid loss. Use 'focal' or 'dice' or 'dice+bce' or 'bce_no_dice'.")
+        nan = predict.new_full((), float("nan"))
+
+        if self.loss_mode == "bce_no_dice":
+            loss = 0.2 * F.binary_cross_entropy_with_logits(
+                predict, target, reduction="mean"
+            )
+            return loss, nan, nan, nan, nan, nan, nan, nan
+
+        probs = torch.sigmoid(predict)
+        hard_pred = probs >= 0.5
+
+        loss = self._compute_loss(predict, probs, target)
+
+        with torch.no_grad():
+            intersection, union = self._hard_dice(target, hard_pred)
+            tp, fn, tn, fp, ecs = self._hard_metrics(probs, target, hard_pred)
+
         return loss, intersection, union, tp, fn, tn, fp, ecs
 
+    def _compute_loss(self, logits, probs, target):
+        if self.loss_mode == "focal":
+            return self._focal_loss(logits, target)
+        if self.loss_mode == "dice":
+            return self._soft_dice_loss(probs, target)
+        # "dice+bce"
+        return self._soft_dice_loss(probs, target) + F.binary_cross_entropy_with_logits(
+            logits, target, reduction="mean"
+        )
+
+    def _focal_loss(self, logits, target):
+        bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none")
+        focal_weight = (1.0 - torch.exp(-bce)) ** 1.333
+        return (focal_weight * bce).mean()
+
+    def _soft_dice_loss(self, probs, target):
+        tp = torch.dot(target, probs)
+        fn = ((target * (1.0 - probs)) ** self.gamma).sum()
+        fp = (((1.0 - target) * probs) ** self.gamma).sum()
+        dice = (2.0 * tp + self.smooth) / (2.0 * tp + fn + fp + self.smooth)
+        return 1.0 - dice
+
+    # Metric helpers
+    @staticmethod
+    @torch.compiler.disable()
+    def _sparse_to_dense(predict, target):
+        # Target semantics: 0 = unlabelled, 1 = foreground, 2 = background.
+        # Output target: 1 = foreground, 0 = background.
+        predict = predict.reshape(-1)
+        target = target.reshape(-1)
+        valid = target != 0
+        predict = predict[valid]
+        target = (target[valid] == 1).to(predict.dtype)
+        return predict, target
+
+    @torch.compiler.disable()
+    def _hard_dice(self, target, hard_pred):
+        tp_hard = target[hard_pred].sum()
+        intersection = 2.0 * tp_hard
+        union = hard_pred.sum().to(target.dtype) + target.sum()
+        return intersection.detach(), union.detach()
+
+    @torch.compiler.disable()
+    def _hard_metrics(self, probs, target, hard_pred):
+        target_sum = target.sum()
+        pred_sum = hard_pred.sum().to(target.dtype)
+        tp = target[hard_pred].sum()
+        fn = target_sum - tp
+        fp = pred_sum - tp
+        tn = target.numel() - target_sum - pred_sum + tp
+        ecs = self._ece(probs, target)
+        return tp.detach(), fn.detach(), tn.detach(), fp.detach(), ecs
+
+    @staticmethod
+    @torch.compiler.disable()
+    def _ece(probs, target, n_bins: int = 10):
+        conf = torch.maximum(probs, 1.0 - probs)
+        pred = probs >= 0.5
+        acc = (pred == target).to(conf.dtype)
+        bins = torch.clamp((conf * n_bins).long(), 0, n_bins - 1)
+
+        count = torch.bincount(bins, minlength=n_bins).to(conf.dtype)
+        conf_sum = torch.bincount(bins, weights=conf, minlength=n_bins)
+        acc_sum = torch.bincount(bins, weights=acc, minlength=n_bins)
+
+        prop = count / count.sum().clamp(min=1)
+        return (torch.abs(conf_sum - acc_sum) / count.clamp(min=1) * prop).sum()
 
 
 @njit(parallel=True, fastmath=True)
